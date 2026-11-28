@@ -220,6 +220,13 @@
         .wrap {
           padding: 23px 13px;
         }
+        .item {
+          flex-wrap: wrap;
+        }
+        .item .photo-download,
+        .actions .btn {
+          width: 100%;
+        }
       }
     </style>
   </head>
@@ -234,12 +241,12 @@
         <div class="drop" id="drop" role="button" tabindex="0">
           <div style="font-size: 38px">🖼️</div>
           <strong>사진을 여기에 끌어놓거나 눌러서 선택</strong>
-          <div class="hint">JPG · PNG · WEBP, 여러 장 동시 선택</div>
+          <div class="hint">JPG · PNG · WEBP · HEIC(휴대폰 사진), 여러 장 동시 선택</div>
         </div>
         <input
           id="files"
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/*,.heic,.heif"
           multiple
         />
         <div id="count" class="muted" style="margin-top: 12px">
@@ -302,9 +309,10 @@
               <option value="original">원본 비율 유지</option>
               <option value="4:3" selected>가로 4:3</option>
               <option value="16:9">가로 16:9</option>
+              <option value="3:4">세로 3:4 (증명사진)</option>
             </select>
           </div>
-          <div class="hint">가로 비율을 고르면 사진마다 자를 위치를 조정할 수 있습니다.</div>
+          <div id="aspectHint" class="hint">비율을 고르면 사진마다 자를 위치를 조정할 수 있습니다.</div>
         </div>
         <div class="filename-setting">
           <label for="filenamePrefix">저장할 파일 이름 (선택)</label>
@@ -352,9 +360,15 @@
         <p class="hint">사진 옆의 ‘이 사진 저장’을 누르면 위 설정대로 그 한 장만 줄여서 바로 저장합니다.</p>
         <div id="results" class="muted">사진을 선택하면 목록이 표시됩니다.</div>
         <div class="actions">
+          <button class="btn" id="shareAll" type="button" hidden disabled>
+            전체 사진 휴대폰에 저장·공유
+          </button>
           <button class="btn" id="download" disabled>
             전체 사진 ZIP 다운로드
           </button>
+        </div>
+        <div id="shareHint" class="hint" hidden style="margin-top: 8px">
+          휴대폰에서는 ‘휴대폰에 저장·공유’를 누른 뒤 ‘이미지 저장’(아이폰) 또는 갤러리·파일 앱(안드로이드)을 고르면 사진첩에 바로 저장됩니다.
         </div>
       </section>
       <p class="hint">
@@ -403,6 +417,7 @@
           : 'JPG는 파일 용량 목표에 맞춰 화질을 조정합니다.';
         output = [];
         $('download').disabled = true;
+        updateShareUI();
         if (originals.length) list();
       }
       $('outputFormat').onchange = updateFormatUI;
@@ -410,6 +425,7 @@
         const value = $('outputAspect').value;
         if (value === '4:3') return 4 / 3;
         if (value === '16:9') return 16 / 9;
+        if (value === '3:4') return 3 / 4;
         return null;
       }
       function defaultCropRect(width, height, ratio) {
@@ -463,10 +479,13 @@
             saveButton.textContent = '저장 준비 중…';
             try {
               const result = await shrink(file, settings.w, settings.t, settings.format);
-              downloadBlob(result.blob, name);
-              b.textContent = name + ' · ' + result.w + '×' + result.h + ' · ' + pretty(result.blob.size)
+              b.textContent = pretty(file.size) + ' → ' + pretty(result.blob.size) + ' · ' + name + ' · ' + result.w + '×' + result.h
                 + (result.met ? '' : ' (목표 용량 초과)');
-              $('message').textContent = name + ' 한 장 다운로드가 시작되었습니다.';
+              await saveOne(
+                result.blob,
+                name,
+                settings.format === 'png' ? 'image/png' : 'image/jpeg'
+              );
             } catch (error) {
               $('message').textContent = file.name + ' 저장에 실패했습니다. 다시 눌러 주세요.';
             } finally {
@@ -597,6 +616,21 @@
       }
       $('cropFile').onchange = showCropPhoto;
       $('outputAspect').onchange = () => {
+        if ($('outputAspect').value === '3:4') {
+          // 1365 봉사자증 등 증명사진 기준: 90×120mm(300dpi) ≈ 1063×1417px, 200KB 이하, JPG
+          $('width').value = '1063';
+          $('target').value = '190';
+          $('unit').value = '1024';
+          $('outputFormat').value = 'jpeg';
+          updateFormatUI();
+          $('aspectHint').textContent =
+            '증명사진 설정(가로 1063px · 190KB 이하 · JPG)을 자동으로 넣었습니다. 얼굴이 가운데 오도록 아래에서 자를 위치를 조정하세요.';
+        } else {
+          $('aspectHint').textContent = '비율을 고르면 사진마다 자를 위치를 조정할 수 있습니다.';
+        }
+        output = [];
+        $('download').disabled = true;
+        updateShareUI();
         refreshCropEditor();
         updateDimensionsPreview();
       };
@@ -637,13 +671,15 @@
         cropDrag = null;
       };
       function addFiles(input) {
-        const incoming = Array.from(input).filter(f =>
-          ['image/jpeg', 'image/png', 'image/webp'].includes(f.type)
-        );
+        const incoming = Array.from(input).filter(isSupportedImage);
+        const skipped = input.length - incoming.length;
         originals.push(...incoming);
         output = [];
         $('download').disabled = true;
-        $('message').textContent = '';
+        $('message').textContent = skipped
+          ? skipped + '개 파일은 사진 형식이 아니어서 제외했습니다.'
+          : '';
+        updateShareUI();
         list();
         refreshCropEditor();
         updateDimensionsPreview();
@@ -679,12 +715,21 @@
         cropImages.clear();
         $('download').disabled = true;
         $('message').textContent = '';
+        updateShareUI();
         list();
         refreshCropEditor();
         updateDimensionsPreview();
       };
-      async function loadImage(file) {
-        const url = URL.createObjectURL(file);
+      const imageExtensions = /\.(jpe?g|png|webp|heic|heif|gif|bmp|avif)$/i;
+      function isHeic(file) {
+        return /heic|heif/i.test(file.type) || /\.(heic|heif)$/i.test(file.name);
+      }
+      function isSupportedImage(file) {
+        // 휴대폰 갤러리에서 고른 사진은 형식 정보가 비어 있거나 HEIC일 수 있습니다.
+        return (file.type && file.type.startsWith('image/')) || imageExtensions.test(file.name);
+      }
+      async function decodeBlob(blob) {
+        const url = URL.createObjectURL(blob);
         try {
           const im = new Image();
           im.src = url;
@@ -692,6 +737,40 @@
           return im;
         } finally {
           URL.revokeObjectURL(url);
+        }
+      }
+      let heicLibrary = null;
+      function loadHeicLibrary() {
+        if (window.heic2any) return Promise.resolve(window.heic2any);
+        if (!heicLibrary) {
+          heicLibrary = new Promise((ok, fail) => {
+            const script = document.createElement('script');
+            script.src = 'https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';
+            script.onload = () => (window.heic2any ? ok(window.heic2any) : fail(new Error('HEIC')));
+            script.onerror = () => {
+              heicLibrary = null;
+              fail(new Error('HEIC'));
+            };
+            document.head.append(script);
+          });
+        }
+        return heicLibrary;
+      }
+      const heicConverted = new WeakMap();
+      async function loadImage(file) {
+        try {
+          return await decodeBlob(file);
+        } catch (error) {
+          // 아이폰·갤럭시 HEIC 사진은 안드로이드 크롬 등에서 바로 열리지 않아 JPG로 변환 후 읽습니다.
+          if (!isHeic(file)) throw error;
+          let converted = heicConverted.get(file);
+          if (!converted) {
+            const heic2any = await loadHeicLibrary();
+            const result = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.95 });
+            converted = Array.isArray(result) ? result[0] : result;
+            heicConverted.set(file, converted);
+          }
+          return decodeBlob(converted);
         }
       }
       function canvasBlob(canvas, type, q) {
@@ -731,6 +810,7 @@
           );
           if (format === 'png') {
             const blob = await canvasBlob(canvas, 'image/png');
+            releaseCanvas(canvas);
             return { blob, w, h, met: true };
           }
           let lo = 0.3,
@@ -755,7 +835,13 @@
           w = Math.max(1, Math.round(w * 0.84));
           h = Math.max(1, Math.round(h * 0.84));
         }
+        releaseCanvas(canvas);
         return { blob: best, w, h, met: best.size <= limit };
+      }
+      function releaseCanvas(canvas) {
+        // 휴대폰 브라우저는 캔버스 메모리가 적어 여러 장 처리 중 멈출 수 있으므로 바로 비웁니다.
+        canvas.width = 0;
+        canvas.height = 0;
       }
       function readSettings() {
         const format = $('outputFormat').value,
@@ -783,6 +869,7 @@
         const { format, w, t } = settings;
         $('process').disabled = true;
         $('download').disabled = true;
+        $('shareAll').disabled = true;
         $('progress').hidden = false;
         $('progress').max = originals.length;
         $('progress').value = 0;
@@ -807,6 +894,7 @@
             output.push({
               name,
               blob: result.blob,
+              type: format === 'png' ? 'image/png' : 'image/jpeg',
             });
             title.textContent = name;
             const downloadButton = document.createElement('button');
@@ -814,10 +902,8 @@
             downloadButton.type = 'button';
             downloadButton.textContent = (format === 'png' ? 'PNG' : 'JPG') + ' 한 장 저장';
             downloadButton.setAttribute('aria-label', name + ' 다운로드');
-            downloadButton.onclick = () => {
-              downloadBlob(result.blob, name);
-              $('message').textContent = name + ' 다운로드가 시작되었습니다.';
-            };
+            downloadButton.onclick = () =>
+              saveOne(result.blob, name, format === 'png' ? 'image/png' : 'image/jpeg');
             row.append(downloadButton);
             stats.textContent =
               pretty(f.size) +
@@ -838,10 +924,65 @@
         }
         $('process').disabled = false;
         $('download').disabled = !output.length;
+        updateShareUI();
         $('message').textContent =
           output.length + '장 변환 완료. 사진 옆의 다운로드 버튼으로 한 장씩 저장하거나 전체 ZIP으로 받으세요.';
       };
-      updateFormatUI();
+      const isMobile =
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      function shareFiles(files) {
+        if (!isMobile || !navigator.canShare) return false;
+        try {
+          return navigator.canShare({ files });
+        } catch (error) {
+          return false;
+        }
+      }
+      function updateShareUI() {
+        const probe = [new File([''], 'photo.jpg', { type: 'image/jpeg' })];
+        const available = shareFiles(probe);
+        $('shareAll').hidden = !available;
+        $('shareHint').hidden = !available;
+        $('shareAll').disabled = !output.length;
+      }
+      async function saveOne(blob, name, type) {
+        const files = [new File([blob], name, { type })];
+        if (shareFiles(files)) {
+          try {
+            await navigator.share({ files });
+            $('message').textContent = name + ' 저장·공유 창을 열었습니다.';
+            return;
+          } catch (error) {
+            if (error && error.name === 'AbortError') {
+              $('message').textContent = '저장을 취소했습니다.';
+              return;
+            }
+          }
+        }
+        downloadBlob(blob, name);
+        $('message').textContent = name + ' 다운로드가 시작되었습니다.';
+      }
+      $('shareAll').onclick = async () => {
+        if (!output.length) return;
+        const files = output.map(x => new File([x.blob], x.name, { type: x.type }));
+        if (!shareFiles(files)) {
+          $('message').textContent = '이 브라우저에서는 한꺼번에 저장할 수 없습니다. ZIP 다운로드나 한 장씩 저장을 이용해 주세요.';
+          return;
+        }
+        $('shareAll').disabled = true;
+        try {
+          await navigator.share({ files });
+          $('message').textContent = files.length + '장 저장·공유 창을 열었습니다.';
+        } catch (error) {
+          $('message').textContent =
+            error && error.name === 'AbortError'
+              ? '저장을 취소했습니다.'
+              : '한꺼번에 저장하지 못했습니다. 사진 수를 줄이거나 한 장씩 저장해 주세요.';
+        } finally {
+          $('shareAll').disabled = false;
+        }
+      };
       function downloadBlob(blob, name) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -873,6 +1014,7 @@
           $('download').disabled = false;
         }
       };
+      updateFormatUI();
     </script>
   </body>
 </html>
