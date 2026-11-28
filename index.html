@@ -309,9 +309,10 @@
               <option value="original">원본 비율 유지</option>
               <option value="4:3" selected>가로 4:3</option>
               <option value="16:9">가로 16:9</option>
+              <option value="3:4">세로 3:4 (증명사진)</option>
             </select>
           </div>
-          <div class="hint">가로 비율을 고르면 사진마다 자를 위치를 조정할 수 있습니다.</div>
+          <div id="aspectHint" class="hint">비율을 고르면 사진마다 자를 위치를 조정할 수 있습니다.</div>
         </div>
         <div class="filename-setting">
           <label for="filenamePrefix">저장할 파일 이름 (선택)</label>
@@ -424,6 +425,7 @@
         const value = $('outputAspect').value;
         if (value === '4:3') return 4 / 3;
         if (value === '16:9') return 16 / 9;
+        if (value === '3:4') return 3 / 4;
         return null;
       }
       function defaultCropRect(width, height, ratio) {
@@ -614,6 +616,21 @@
       }
       $('cropFile').onchange = showCropPhoto;
       $('outputAspect').onchange = () => {
+        if ($('outputAspect').value === '3:4') {
+          // 1365 봉사자증 등 증명사진 기준: 90×120mm(300dpi) ≈ 1063×1417px, 200KB 이하, JPG
+          $('width').value = '1063';
+          $('target').value = '190';
+          $('unit').value = '1024';
+          $('outputFormat').value = 'jpeg';
+          updateFormatUI();
+          $('aspectHint').textContent =
+            '증명사진 설정(가로 1063px · 190KB 이하 · JPG)을 자동으로 넣었습니다. 얼굴이 가운데 오도록 아래에서 자를 위치를 조정하세요.';
+        } else {
+          $('aspectHint').textContent = '비율을 고르면 사진마다 자를 위치를 조정할 수 있습니다.';
+        }
+        output = [];
+        $('download').disabled = true;
+        updateShareUI();
         refreshCropEditor();
         updateDimensionsPreview();
       };
